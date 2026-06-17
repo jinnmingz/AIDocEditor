@@ -1,8 +1,18 @@
-import type { AiAction, DocMode } from "@/lib/ai/types";
+import type { AiAction, AiProcessScope, DocMode } from "@/lib/ai/types";
 import type { TermEntry } from "@/lib/terminology/types";
 
 export async function streamAiProcess(
-  payload: { text: string; action: AiAction; mode: DocMode; glossary?: TermEntry[] },
+  payload: {
+    text: string;
+    action: AiAction;
+    mode: DocMode;
+    glossary?: TermEntry[];
+    scope?: AiProcessScope;
+    targetLanguage?: string;
+    apiKey?: string;
+    apiBaseUrl?: string;
+    modelName?: string;
+  },
   onChunk: (chunk: string) => void,
   signal?: AbortSignal,
 ): Promise<string> {

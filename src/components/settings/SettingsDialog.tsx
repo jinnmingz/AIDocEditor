@@ -16,8 +16,14 @@ import { Button } from "@/components/ui/button";
 import {
   DEFAULT_DESIGN_MODE_PROMPT,
   DEFAULT_FEEDBACK_MODE_PROMPT,
+  DEFAULT_POLISH_IRON_RULES_PROMPT,
+  DEFAULT_TRANSLATE_IRON_RULES_PROMPT,
   useSettingsStore,
 } from "@/stores/useSettingsStore";
+import {
+  DEFAULT_TARGET_LANGUAGE,
+  TRANSLATION_LANGUAGE_PRESETS,
+} from "@/lib/ai/translation-languages";
 
 type SettingsDialogProps = {
   open: boolean;
@@ -30,24 +36,33 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
   const [apiKey, setApiKey] = useState(store.apiKey);
   const [apiBaseUrl, setApiBaseUrl] = useState(store.apiBaseUrl);
   const [modelName, setModelName] = useState(store.modelName);
+  const [targetLanguage, setTargetLanguage] = useState(store.targetLanguage);
   const [designModePrompt, setDesignModePrompt] = useState(store.designModePrompt);
   const [feedbackModePrompt, setFeedbackModePrompt] = useState(store.feedbackModePrompt);
+  const [translateIronRulesPrompt, setTranslateIronRulesPrompt] = useState(store.translateIronRulesPrompt);
+  const [polishIronRulesPrompt, setPolishIronRulesPrompt] = useState(store.polishIronRulesPrompt);
 
   useEffect(() => {
     if (!open) return;
     setApiKey(store.apiKey);
     setApiBaseUrl(store.apiBaseUrl);
     setModelName(store.modelName);
+    setTargetLanguage(store.targetLanguage);
     setDesignModePrompt(store.designModePrompt);
     setFeedbackModePrompt(store.feedbackModePrompt);
+    setTranslateIronRulesPrompt(store.translateIronRulesPrompt);
+    setPolishIronRulesPrompt(store.polishIronRulesPrompt);
   }, [open, store]);
 
   const handleSave = () => {
     store.setApiKey(apiKey.trim());
     store.setApiBaseUrl(apiBaseUrl.trim() || "https://api.openai.com/v1");
     store.setModelName(modelName.trim() || "gpt-4o");
+    store.setTargetLanguage(targetLanguage.trim() || DEFAULT_TARGET_LANGUAGE);
     store.setDesignModePrompt(designModePrompt);
     store.setFeedbackModePrompt(feedbackModePrompt);
+    store.setTranslateIronRulesPrompt(translateIronRulesPrompt);
+    store.setPolishIronRulesPrompt(polishIronRulesPrompt);
     onOpenChange(false);
   };
 
@@ -56,8 +71,11 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
     setApiKey("");
     setApiBaseUrl("https://api.openai.com/v1");
     setModelName("gpt-4o");
+    setTargetLanguage(DEFAULT_TARGET_LANGUAGE);
     setDesignModePrompt(DEFAULT_DESIGN_MODE_PROMPT);
     setFeedbackModePrompt(DEFAULT_FEEDBACK_MODE_PROMPT);
+    setTranslateIronRulesPrompt(DEFAULT_TRANSLATE_IRON_RULES_PROMPT);
+    setPolishIronRulesPrompt(DEFAULT_POLISH_IRON_RULES_PROMPT);
   };
 
   return (
@@ -73,7 +91,9 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
         <Tabs defaultValue="api" className="w-full">
           <TabsList>
             <TabsTrigger value="api">API 配置</TabsTrigger>
+            <TabsTrigger value="translation">翻译设置</TabsTrigger>
             <TabsTrigger value="modes">模式配置</TabsTrigger>
+            <TabsTrigger value="actions">动作铁律</TabsTrigger>
           </TabsList>
 
           <TabsContent value="api" className="space-y-4">
@@ -116,6 +136,29 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
             </div>
           </TabsContent>
 
+          <TabsContent value="translation" className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="target-language">局部/全局翻译目标语种</Label>
+              <Input
+                id="target-language"
+                list="target-language-presets"
+                placeholder={DEFAULT_TARGET_LANGUAGE}
+                value={targetLanguage}
+                onChange={(event) => setTargetLanguage(event.target.value)}
+              />
+              <datalist id="target-language-presets">
+                {TRANSLATION_LANGUAGE_PRESETS.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </datalist>
+              <p className="text-[10px] text-[var(--color-text-muted)]">
+                支持预设语种或自定义输入（如 Vietnamese、Italian）。浮动工具「局部翻译」会使用此设置。
+              </p>
+            </div>
+          </TabsContent>
+
           <TabsContent value="modes" className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="design-prompt">设计文档模式提示词</Label>
@@ -137,6 +180,36 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
                 onChange={(event) => setFeedbackModePrompt(event.target.value)}
                 placeholder={DEFAULT_FEEDBACK_MODE_PROMPT}
               />
+            </div>
+          </TabsContent>
+
+          <TabsContent value="actions" className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="translate-iron-rules">一键翻译铁律提示词</Label>
+              <Textarea
+                id="translate-iron-rules"
+                rows={8}
+                value={translateIronRulesPrompt}
+                onChange={(event) => setTranslateIronRulesPrompt(event.target.value)}
+                placeholder={DEFAULT_TRANSLATE_IRON_RULES_PROMPT}
+              />
+              <p className="text-[10px] text-[var(--color-text-muted)]">
+                控制批量翻译的任务描述、结构约束与 JSON 输出规则。侧边栏「翻译附加指令」会追加在此之上。
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="polish-iron-rules">一键润色铁律提示词</Label>
+              <Textarea
+                id="polish-iron-rules"
+                rows={8}
+                value={polishIronRulesPrompt}
+                onChange={(event) => setPolishIronRulesPrompt(event.target.value)}
+                placeholder={DEFAULT_POLISH_IRON_RULES_PROMPT}
+              />
+              <p className="text-[10px] text-[var(--color-text-muted)]">
+                控制批量润色的任务描述、结构约束与 JSON 输出规则。侧边栏「润色附加指令」会追加在此之上。
+              </p>
             </div>
           </TabsContent>
         </Tabs>

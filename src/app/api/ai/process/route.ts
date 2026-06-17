@@ -1,4 +1,6 @@
+import { buildLocalSystemPrompt, buildLocalUserPrompt } from "@/lib/ai/local-prompts";
 import { buildSystemPrompt, buildUserPrompt } from "@/lib/ai/prompts";
+import { DEFAULT_TARGET_LANGUAGE } from "@/lib/ai/translation-languages";
 import type { AiProcessRequest } from "@/lib/ai/types";
 
 export const runtime = "nodejs";
@@ -15,9 +17,10 @@ function mockStreamText(text: string, action: AiProcessRequest["action"]): strin
 async function streamOpenAi(
   request: AiProcessRequest,
   apiKey: string,
+  baseUrl: string,
   model: string,
 ): Promise<ReadableStream<Uint8Array>> {
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+  const response = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -28,8 +31,29 @@ async function streamOpenAi(
       temperature: 0.2,
       stream: true,
       messages: [
-        { role: "system", content: buildSystemPrompt(request.action, request.mode, request.glossary) },
-        { role: "user", content: buildUserPrompt(request.text, request.action) },
+        {
+          role: "system",
+          content:
+            request.scope === "local"
+              ? buildLocalSystemPrompt(
+                  request.action,
+                  request.mode,
+                  request.glossary,
+                  request.targetLanguage ?? DEFAULT_TARGET_LANGUAGE,
+                )
+              : buildSystemPrompt(request.action, request.mode, request.glossary),
+        },
+        {
+          role: "user",
+          content:
+            request.scope === "local"
+              ? buildLocalUserPrompt(
+                  request.text,
+                  request.action,
+                  request.targetLanguage ?? DEFAULT_TARGET_LANGUAGE,
+                )
+              : buildUserPrompt(request.text, request.action),
+        },
       ],
     }),
   });
@@ -116,13 +140,22 @@ export async function POST(request: Request) {
       action: body.action,
       mode: body.mode,
       glossary: Array.isArray(body.glossary) ? body.glossary : undefined,
+      scope: body.scope === "local" ? "local" : "default",
+      targetLanguage: body.targetLanguage?.trim() || DEFAULT_TARGET_LANGUAGE,
+      apiKey: body.apiKey,
+      apiBaseUrl: body.apiBaseUrl,
+      modelName: body.modelName,
     };
 
-    const apiKey = process.env.OPENAI_API_KEY;
-    const model = process.env.OPENAI_MODEL ?? "gpt-4o-mini";
+    const apiKey = payload.apiKey || process.env.OPENAI_API_KEY;
+    const baseUrl = (payload.apiBaseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(
+      /\/$/,
+      "",
+    );
+    const model = payload.modelName || process.env.OPENAI_MODEL || "gpt-4o-mini";
 
     const stream = apiKey
-      ? await streamOpenAi(payload, apiKey, model)
+      ? await streamOpenAi(payload, apiKey, baseUrl, model)
       : createMockStream(payload.text, payload.action);
 
     return new Response(stream, {

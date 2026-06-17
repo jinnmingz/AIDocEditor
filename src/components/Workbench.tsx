@@ -1,7 +1,6 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { SettingsIcon } from "lucide-react";
 import { AudioWaveIcon } from "./icons";
 import { ModeToggle, type DocMode } from "./ModeToggle";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
@@ -10,26 +9,20 @@ import {
   TripleColumnWorkspace,
   type TripleColumnWorkspaceHandle,
 } from "@/components/workspace/TripleColumnWorkspace";
-import { Button } from "@/components/ui/button";
 import type { AiAction } from "@/lib/ai/types";
-import type { TermEntry } from "@/lib/terminology/types";
+import { selectHasDocument, useDocumentWorkspaceStore } from "@/stores/useDocumentWorkspaceStore";
 
 const MODE_CONFIG: Record<DocMode, { label: string }> = {
   design: { label: "设计文档模式" },
   feedback: { label: "反馈文档模式" },
 };
 
-const DEFAULT_TERMS: TermEntry[] = [
-  { id: "term-wuxia", source: "Wuxia", target: "武侠" },
-];
-
 export function Workbench() {
   const workspaceRef = useRef<TripleColumnWorkspaceHandle>(null);
 
   const [mode, setMode] = useState<DocMode>("design");
-  const [terms, setTerms] = useState<TermEntry[]>(DEFAULT_TERMS);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [hasDocument, setHasDocument] = useState(false);
+  const hasDocument = useDocumentWorkspaceStore(selectHasDocument);
   const [isProcessing, setIsProcessing] = useState(false);
 
   const config = MODE_CONFIG[mode];
@@ -61,15 +54,6 @@ export function Workbench() {
           </div>
 
           <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={() => setSettingsOpen(true)}
-              aria-label="打开全局设置"
-            >
-              <SettingsIcon className="h-4 w-4" />
-            </Button>
             <ModeToggle mode={mode} onChange={setMode} />
           </div>
         </div>
@@ -77,8 +61,6 @@ export function Workbench() {
 
       <div className="relative flex h-[calc(100vh-3.5rem)] min-h-0">
         <FunctionSidebar
-          terms={terms}
-          onTermsChange={setTerms}
           hasDocument={hasDocument}
           isProcessing={isProcessing}
           onBulkAction={handleBulkAction}
@@ -87,9 +69,7 @@ export function Workbench() {
         <TripleColumnWorkspace
           ref={workspaceRef}
           mode={mode}
-          terms={terms}
           onProcessingChange={setIsProcessing}
-          onDocumentChange={setHasDocument}
         />
       </div>
 

@@ -13,6 +13,7 @@ type DocxEigenpalEditorProps = {
   file: File;
   className?: string;
   onReady?: (editor: DocxEditorRef) => void;
+  onSelectionChange?: () => void;
   onError?: (message: string) => void;
   showToolbarExport?: boolean;
   exportFileName?: string;
@@ -22,6 +23,7 @@ export function DocxEigenpalEditor({
   file,
   className,
   onReady,
+  onSelectionChange,
   onError,
   showToolbarExport = false,
   exportFileName,
@@ -29,9 +31,11 @@ export function DocxEigenpalEditor({
   const shellRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<DocxEditorRef>(null);
   const onReadyRef = useRef(onReady);
+  const onSelectionChangeRef = useRef(onSelectionChange);
   const onErrorRef = useRef(onError);
 
   onReadyRef.current = onReady;
+  onSelectionChangeRef.current = onSelectionChange;
   onErrorRef.current = onError;
 
   const documentName = useMemo(() => file.name.replace(/\.docx$/i, ""), [file.name]);
@@ -77,6 +81,7 @@ export function DocxEigenpalEditor({
         colorMode="light"
         i18n={zhCN}
         onError={(error) => onErrorRef.current?.(error.message)}
+        onSelectionChange={() => onSelectionChangeRef.current?.()}
         onEditorViewReady={() => {
           if (editorRef.current) {
             onReadyRef.current?.(editorRef.current);

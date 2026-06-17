@@ -27,7 +27,10 @@ async function requestChatJson(request: StructuredProcessRequest): Promise<strin
       temperature: 0.1,
       messages: [
         { role: "system", content: request.systemPrompt },
-        { role: "user", content: buildStructuredUserPrompt(request.nodeMap, request.action) },
+        {
+          role: "user",
+          content: buildStructuredUserPrompt(request.nodeMap, request.action, request.targetLanguage),
+        },
       ],
     }),
   });
@@ -68,6 +71,7 @@ export async function POST(request: Request) {
       mode: body.mode,
       systemPrompt: body.systemPrompt.trim(),
       glossary: Array.isArray(body.glossary) ? body.glossary : undefined,
+      targetLanguage: body.targetLanguage?.trim() || undefined,
       apiKey: body.apiKey,
       apiBaseUrl: body.apiBaseUrl,
       modelName: body.modelName,

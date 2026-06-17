@@ -8,6 +8,7 @@ export type StructuredProcessRequest = {
   mode: DocMode;
   systemPrompt: string;
   glossary?: TermEntry[];
+  targetLanguage?: string;
   apiKey?: string;
   apiBaseUrl?: string;
   modelName?: string;

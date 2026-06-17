@@ -1,53 +1,55 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { BookOpenIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import type { TermEntry } from "@/lib/terminology/types";
+import { ArrowRightIcon, BookOpenIcon, Loader2Icon, PlusIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useDocumentWorkspaceStore } from "@/stores/useDocumentWorkspaceStore";
+import { useTerminologyStore } from "@/stores/useTerminologyStore";
 
-type TerminologyPanelProps = {
-  terms: TermEntry[];
-  onChange: (terms: TermEntry[]) => void;
-};
+export function TerminologyPanel() {
+  const router = useRouter();
+  const terms = useTerminologyStore((state) => state.terms);
+  const addTerm = useTerminologyStore((state) => state.addTerm);
+  const requestSnapshot = useDocumentWorkspaceStore((state) => state.requestSnapshot);
 
-function createTermId() {
-  return `term-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-}
-
-export function TerminologyPanel({ terms, onChange }: TerminologyPanelProps) {
   const [source, setSource] = useState("");
   const [target, setTarget] = useState("");
+  const [navigating, setNavigating] = useState(false);
 
   const handleAdd = () => {
-    const trimmedSource = source.trim();
-    const trimmedTarget = target.trim();
-    if (!trimmedSource || !trimmedTarget) return;
-
-    onChange([
-      ...terms,
-      {
-        id: createTermId(),
-        source: trimmedSource,
-        target: trimmedTarget,
-      },
-    ]);
+    const result = addTerm(source, target);
+    if (result === "invalid") return;
     setSource("");
     setTarget("");
   };
 
-  const handleRemove = (id: string) => {
-    onChange(terms.filter((term) => term.id !== id));
+  const handleOpenManager = async () => {
+    setNavigating(true);
+    try {
+      await requestSnapshot({ syncMemory: true });
+      router.push("/terminology");
+    } finally {
+      setNavigating(false);
+    }
   };
 
   return (
     <section className="space-y-3">
-      <div className="flex items-center gap-2">
-        <BookOpenIcon className="h-4 w-4 text-[var(--color-accent)]" />
-        <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">本地术语库</h3>
+      <div className="flex items-start justify-between gap-2">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <BookOpenIcon className="h-4 w-4 text-[var(--color-accent)]" />
+            <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">本地术语库</h3>
+          </div>
+          <p className="text-xs leading-relaxed text-[var(--color-text-muted)]">
+            快捷添加术语对照，AI 翻译时将优先遵循这些映射。
+          </p>
+        </div>
+        <span className="shrink-0 rounded-full bg-[var(--color-accent-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-accent)]">
+          {terms.length} 条
+        </span>
       </div>
-      <p className="text-xs leading-relaxed text-[var(--color-text-muted)]">
-        快捷添加术语对照，AI 翻译时将优先遵循这些映射。
-      </p>
 
       <div className="space-y-2 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-background)] p-3">
         <div className="grid grid-cols-2 gap-2">
@@ -73,34 +75,21 @@ export function TerminologyPanel({ terms, onChange }: TerminologyPanelProps) {
         </Button>
       </div>
 
-      <div className="space-y-1.5">
-        {terms.length === 0 ? (
-          <p className="rounded-md border border-dashed border-[var(--color-border)] px-3 py-4 text-center text-xs text-[var(--color-text-muted)]">
-            暂无术语，添加后将应用于 AI 翻译
-          </p>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="w-full gap-1.5"
+        disabled={navigating}
+        onClick={() => void handleOpenManager()}
+      >
+        {navigating ? (
+          <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
         ) : (
-          terms.map((term) => (
-            <div
-              key={term.id}
-              className="group flex items-center justify-between gap-2 rounded-md border border-[var(--color-border-subtle)] bg-white px-2.5 py-2"
-            >
-              <p className="min-w-0 truncate text-xs text-[var(--color-text-secondary)]">
-                <span className="font-medium text-[var(--color-text-primary)]">{term.source}</span>
-                <span className="mx-1.5 text-[var(--color-text-muted)]">→</span>
-                <span>{term.target}</span>
-              </p>
-              <button
-                type="button"
-                onClick={() => handleRemove(term.id)}
-                className="shrink-0 rounded p-1 text-[var(--color-text-muted)] opacity-0 transition-opacity hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
-                aria-label={`删除 ${term.source}`}
-              >
-                <Trash2Icon className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ))
+          <ArrowRightIcon className="h-3.5 w-3.5" />
         )}
-      </div>
+        {navigating ? "保存工作区…" : "管理术语库"}
+      </Button>
     </section>
   );
 }

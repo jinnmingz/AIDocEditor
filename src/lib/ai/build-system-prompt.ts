@@ -8,26 +8,21 @@ function formatGlossary(glossary: TermEntry[]): string {
   return `术语库映射：${lines}`;
 }
 
-function formatActionInstruction(action: AiAction): string {
-  if (action === "translate") {
-    return "任务：对整篇文档执行直接翻译，保持原有结构与段落顺序，不要总结或合并内容。";
-  }
-  return "任务：对整篇文档执行专业润色，保持原有结构与段落顺序，不要总结或合并内容。";
-}
-
 export function buildFinalSystemPrompt(params: {
   mode: DocMode;
   action: AiAction;
   additionalInstruction?: string;
   glossary?: TermEntry[];
-  settings: Pick<SettingsState, "designModePrompt" | "feedbackModePrompt">;
+  settings: Pick<SettingsState, "designModePrompt" | "feedbackModePrompt" | "targetLanguage">;
 }): string {
   const basePrompt =
     params.mode === "design" ? params.settings.designModePrompt : params.settings.feedbackModePrompt;
 
   const parts = [
     basePrompt.trim(),
-    formatActionInstruction(params.action),
+    params.action === "translate" && params.settings.targetLanguage.trim()
+      ? `目标语言：${params.settings.targetLanguage.trim()}`
+      : "",
     params.additionalInstruction?.trim()
       ? `附加指令：${params.additionalInstruction.trim()}`
       : "",

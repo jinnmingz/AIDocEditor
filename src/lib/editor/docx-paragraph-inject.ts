@@ -31,12 +31,206 @@ function buildSearchQueries(text: string): string[] {
   const queries = [
     normalized,
     normalized.replace(/\s+/g, " "),
+    normalized.replace(/\n+/g, ""),
+    normalized.replace(/\n+/g, " "),
     normalized.slice(0, 120),
     normalized.slice(0, 60),
     normalized.slice(0, 30),
   ];
 
   return [...new Set(queries.filter((query) => query.length >= 4))];
+}
+
+export function buildLocalSearchQueries(searchText: string): string[] {
+  const normalized = searchText.replace(/\u00a0/g, " ").trim();
+  const queries = [
+    searchText,
+    normalized,
+    normalized.replace(/\s+/g, " "),
+    normalized.replace(/\n+/g, ""),
+    normalized.replace(/\n+/g, " "),
+    normalized.slice(0, 160),
+    normalized.slice(0, 120),
+    normalized.slice(0, 60),
+    normalized.slice(0, 30),
+  ];
+
+  return [...new Set(queries.filter((query) => query.length >= 2))];
+}
+
+/** 选区替换专用：禁止短前缀匹配，避免表格/多行选区只替换一部分造成叠字 */
+export function buildExactSearchQueries(searchText: string): string[] {
+  const normalized = searchText.replace(/\u00a0/g, " ").trim();
+  const queries = [
+    searchText,
+    normalized,
+    normalized.replace(/\s+/g, " "),
+    normalized.replace(/\n+/g, "\n"),
+  ];
+
+  return [...new Set(queries.filter((query) => query.length >= 2))];
+}
+
+function normalizeForCompare(text: string): string {
+  return text.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+}
+
+export function textsRoughlyMatch(left: string, right: string): boolean {
+  if (left === right) return true;
+  return normalizeForCompare(left) === normalizeForCompare(right);
+}
+
+type ViewTextIndex = {
+  flatText: string;
+  charStarts: number[];
+  charEnds: number[];
+};
+
+function buildViewTextIndex(view: EditorView): ViewTextIndex {
+  let flatText = "";
+  const charStarts: number[] = [];
+  const charEnds: number[] = [];
+  let pendingBlockSep = false;
+
+  view.state.doc.descendants((node, pos) => {
+    if (node.isTextblock) {
+      if (flatText.length > 0) {
+        pendingBlockSep = true;
+      }
+      return;
+    }
+
+    if (!node.isText || !node.text) return;
+
+    if (pendingBlockSep) {
+      flatText += "\n";
+      charStarts.push(-1);
+      charEnds.push(-1);
+      pendingBlockSep = false;
+    }
+
+    for (let i = 0; i < node.text.length; i += 1) {
+      flatText += node.text[i];
+      charStarts.push(pos + i);
+      charEnds.push(pos + i);
+    }
+  });
+
+  return { flatText, charStarts, charEnds };
+}
+
+function mapFlatSpanToPmRange(
+  index: ViewTextIndex,
+  start: number,
+  length: number,
+): { from: number; to: number } | null {
+  const end = start + length - 1;
+  if (start < 0 || end >= index.charStarts.length) return null;
+
+  let from = -1;
+  let to = -1;
+
+  for (let i = start; i <= end; i += 1) {
+    const startPos = index.charStarts[i];
+    const endPos = index.charEnds[i];
+    if (startPos < 0 || endPos < 0) return null;
+    if (from < 0) from = startPos;
+    to = endPos;
+  }
+
+  if (from < 0 || to < from) return null;
+  return { from, to: to + 1 };
+}
+
+function collectFlatTextMatches(
+  flatText: string,
+  posMap: number[],
+  searchText: string,
+): Array<{ from: number; to: number }> {
+  const matches: Array<{ from: number; to: number }> = [];
+  const seen = new Set<string>();
+
+  for (const query of buildExactSearchQueries(searchText)) {
+    let start = 0;
+    while (start <= flatText.length) {
+      const index = flatText.indexOf(query, start);
+      if (index < 0) break;
+
+      const endIndex = index + query.length - 1;
+      if (endIndex < posMap.length) {
+        const from = posMap[index];
+        const to = posMap[endIndex] + 1;
+        const key = `${from}:${to}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          matches.push({ from, to });
+        }
+      }
+
+      start = index + 1;
+    }
+  }
+
+  return matches;
+}
+
+function pickClosestPmRange(
+  matches: Array<{ from: number; to: number }>,
+  hintFrom?: number,
+): { from: number; to: number } | null {
+  if (!matches.length) return null;
+  if (hintFrom === undefined) return matches[0];
+
+  return matches.reduce((best, current) =>
+    Math.abs(current.from - hintFrom) < Math.abs(best.from - hintFrom) ? current : best,
+  );
+}
+
+/**
+ * 在整个文档中精确查找选区（支持跨段落/表格单元格内多行）。
+ * 若有 hintFrom，优先选取离原选区最近的匹配，避免 indexOf 命中重复文本。
+ */
+export function findExactTextRangeInView(
+  view: EditorView,
+  searchText: string,
+  hintFrom?: number,
+): { from: number; to: number } | null {
+  const index = buildViewTextIndex(view);
+  const matches: Array<{ from: number; to: number }> = [];
+
+  for (const query of buildExactSearchQueries(searchText)) {
+    let start = 0;
+    while (start <= index.flatText.length) {
+      const foundAt = index.flatText.indexOf(query, start);
+      if (foundAt < 0) break;
+
+      const range = mapFlatSpanToPmRange(index, foundAt, query.length);
+      if (range) {
+        const key = `${range.from}:${range.to}`;
+        if (!matches.some((item) => `${item.from}:${item.to}` === key)) {
+          matches.push(range);
+        }
+      }
+
+      start = foundAt + 1;
+    }
+  }
+
+  return pickClosestPmRange(matches, hintFrom);
+}
+
+export function findParagraphPage(editor: DocxEditorRef | null, paraId: string): number | null {
+  if (!editor) return null;
+
+  const totalPages = editor.getTotalPages() || 0;
+  for (let page = 1; page <= totalPages; page += 1) {
+    const content = editor.getPageContent(page);
+    if (content?.paragraphs?.some((paragraph) => paragraph.paraId === paraId)) {
+      return page;
+    }
+  }
+
+  return null;
 }
 
 export function findParagraphByPageContent(
@@ -140,6 +334,87 @@ export function findParagraphRangeByParaId(
   });
 
   return found;
+}
+
+/**
+ * 在指定段落内定位 searchText 的 ProseMirror 坐标（跨多个 text run 精确映射）。
+ */
+export function findTextPositionsInParagraph(
+  view: EditorView,
+  paraId: string,
+  searchText: string,
+  hintFrom?: number,
+): { from: number; to: number } | null {
+  let blockFrom = -1;
+  let blockTo = -1;
+
+  view.state.doc.descendants((node, pos) => {
+    if (blockFrom >= 0) return false;
+    if (!node.isTextblock) return;
+    if (node.attrs?.paraId !== paraId) return;
+
+    blockFrom = pos + 1;
+    blockTo = pos + node.nodeSize - 1;
+    return false;
+  });
+
+  if (blockFrom < 0) return null;
+
+  let flatText = "";
+  const posMap: number[] = [];
+
+  view.state.doc.nodesBetween(blockFrom, blockTo, (node, pos) => {
+    if (!node.isText || !node.text) return;
+    for (let i = 0; i < node.text.length; i += 1) {
+      flatText += node.text[i];
+      posMap.push(pos + i);
+    }
+  });
+
+  if (!flatText || posMap.length === 0) return null;
+
+  return pickClosestPmRange(collectFlatTextMatches(flatText, posMap, searchText), hintFrom);
+}
+
+export function directReplaceInView(
+  view: EditorView,
+  from: number,
+  to: number,
+  newText: string,
+): boolean {
+  const docSize = view.state.doc.content.size;
+  if (from < 0 || to < from || to > docSize) return false;
+
+  try {
+    const tr = view.state.tr.insertText(newText, from, to);
+    view.dispatch(tr);
+
+    const replaced = view.state.doc.textBetween(from, from + newText.length, "\n", "\0");
+    return textsRoughlyMatch(replaced, newText);
+  } catch {
+    return false;
+  }
+}
+
+/** 局部替换后通过 save→reload 刷新分页渲染层，避免叠字/选区残留 */
+export async function refreshDocxEditorAfterLocalEdit(editor: DocxEditorRef | null): Promise<boolean> {
+  if (!editor) return false;
+
+  const buffer = await editor.save();
+  if (!buffer) return false;
+
+  await editor.loadDocumentBuffer(buffer);
+  await materializeAllPages(editor);
+  return true;
+}
+
+/** 行内选区替换时避免 AI 输出换行导致段落错位/叠行 */
+export function sanitizeInlineReplaceText(newText: string, originalSelected: string): string {
+  const normalized = newText.replace(/\r\n/g, "\n");
+  if (originalSelected.includes("\n")) {
+    return normalized;
+  }
+  return normalized.replace(/\n+/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function tryPmReplace(editor: DocxEditorRef, paraId: string, newText: string): boolean {

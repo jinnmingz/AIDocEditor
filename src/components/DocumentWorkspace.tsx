@@ -2,8 +2,8 @@
 
 import { useRef, useState } from "react";
 import { FileSpreadsheetIcon, FileTextIcon, UploadIcon } from "lucide-react";
-import { CkeditorWordEditorLazy } from "@/components/editors/CkeditorWordEditorLazy";
-import { UniverExcelEditor } from "@/components/editors/UniverExcelEditor";
+import { FortuneSheetExcelEditor } from "@/components/editors/FortuneSheetExcelEditor";
+import { DocxEigenpalEditorLazy } from "@/components/editors/DocxEigenpalEditorLazy";
 import { cn } from "@/lib/utils";
 
 type DocumentKind = "docx" | "xlsx" | null;
@@ -24,7 +24,6 @@ export function DocumentWorkspace() {
   const [documentKind, setDocumentKind] = useState<DocumentKind>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [importWarnings, setImportWarnings] = useState<string[]>([]);
 
   const handleUploadClick = () => {
     setError(null);
@@ -45,17 +44,12 @@ export function DocumentWorkspace() {
     setUploadedFile(file);
     setDocumentKind(kind);
     setFileName(file.name);
-    setImportWarnings([]);
     setError(null);
   };
 
   const subtitle =
     fileName ??
-    (documentKind === "docx"
-      ? "上传 Word 文档，在网页中直接预览与编辑"
-      : documentKind === "xlsx"
-        ? "上传 Excel 文件，在网页中直接预览与编辑"
-        : "支持 .docx 与 .xlsx，在网页中直接预览与编辑");
+    "支持 .docx 与 .xlsx，在网页中直接预览与编辑（开源引擎，无商业授权）";
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -87,16 +81,11 @@ export function DocumentWorkspace() {
       <div className="relative min-h-0 flex-1 bg-[var(--color-background)] p-4">
         {uploadedFile && documentKind === "xlsx" ? (
           <div className="h-full overflow-hidden rounded-xl border border-[var(--color-border)] bg-white shadow-sm">
-            <UniverExcelEditor file={uploadedFile} className="h-full" onError={setError} />
+            <FortuneSheetExcelEditor file={uploadedFile} className="h-full" onError={setError} />
           </div>
         ) : uploadedFile && documentKind === "docx" ? (
-          <div className="relative h-full overflow-hidden rounded-xl border border-[var(--color-border)] bg-white shadow-sm">
-            <CkeditorWordEditorLazy
-              file={uploadedFile}
-              className="h-full"
-              onError={setError}
-              onImportWarnings={setImportWarnings}
-            />
+          <div className="h-full overflow-hidden rounded-xl border border-[var(--color-border)] bg-white shadow-sm">
+            <DocxEigenpalEditorLazy file={uploadedFile} className="h-full" onError={setError} />
           </div>
         ) : (
           <button
@@ -117,26 +106,18 @@ export function DocumentWorkspace() {
             <div className="text-center">
               <p className="text-sm font-medium text-[var(--color-text-primary)]">上传 .docx 或 .xlsx 开始编辑</p>
               <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                Word 支持标题、表格、图片；Excel 支持颜色、合并单元格与公式
+                Word 由 Eigenpal OOXML 引擎驱动；Excel 由 FortuneSheet + LuckyExcel 驱动
               </p>
             </div>
           </button>
         )}
       </div>
 
-      {(error || importWarnings.length > 0) && (
-        <footer className="shrink-0 space-y-1 border-t border-[var(--color-border-subtle)] px-4 py-2">
-          {error && (
-            <p className="text-xs text-red-600" role="alert">
-              {error}
-            </p>
-          )}
-          {importWarnings.length > 0 && (
-            <p className="text-xs text-amber-700">
-              导入提示：{importWarnings.slice(0, 2).join("；")}
-              {importWarnings.length > 2 ? `（另有 ${importWarnings.length - 2} 条）` : ""}
-            </p>
-          )}
+      {error && (
+        <footer className="shrink-0 border-t border-[var(--color-border-subtle)] px-4 py-2">
+          <p className="text-xs text-red-600" role="alert">
+            {error}
+          </p>
         </footer>
       )}
     </div>

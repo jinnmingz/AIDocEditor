@@ -2,8 +2,8 @@
 
 import dynamic from "next/dynamic";
 
-export const CkeditorWordEditorLazy = dynamic(
-  () => import("./CkeditorWordEditor").then((module) => module.CkeditorWordEditor),
+export const DocxEigenpalEditorLazy = dynamic(
+  () => import("./DocxEigenpalEditor").then((module) => module.DocxEigenpalEditor),
   {
     ssr: false,
     loading: () => (

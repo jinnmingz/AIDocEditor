@@ -1,6 +1,8 @@
 "use client";
 
-export type DocMode = "design" | "feedback";
+import type { DocMode } from "@/lib/ai/types";
+
+export type { DocMode };
 
 type ModeToggleProps = {
   mode: DocMode;

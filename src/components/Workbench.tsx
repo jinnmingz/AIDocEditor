@@ -1,23 +1,47 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { SettingsIcon } from "lucide-react";
 import { AudioWaveIcon } from "./icons";
-import { DocumentWorkspace } from "./DocumentWorkspace";
 import { ModeToggle, type DocMode } from "./ModeToggle";
+import { SettingsDialog } from "@/components/settings/SettingsDialog";
+import { FunctionSidebar } from "@/components/sidebar/FunctionSidebar";
+import {
+  TripleColumnWorkspace,
+  type TripleColumnWorkspaceHandle,
+} from "@/components/workspace/TripleColumnWorkspace";
+import { Button } from "@/components/ui/button";
+import type { AiAction } from "@/lib/ai/types";
+import type { TermEntry } from "@/lib/terminology/types";
 
 const MODE_CONFIG: Record<DocMode, { label: string }> = {
   design: { label: "设计文档模式" },
   feedback: { label: "反馈文档模式" },
 };
 
+const DEFAULT_TERMS: TermEntry[] = [
+  { id: "term-wuxia", source: "Wuxia", target: "武侠" },
+];
+
 export function Workbench() {
+  const workspaceRef = useRef<TripleColumnWorkspaceHandle>(null);
+
   const [mode, setMode] = useState<DocMode>("design");
+  const [terms, setTerms] = useState<TermEntry[]>(DEFAULT_TERMS);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [hasDocument, setHasDocument] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+
   const config = MODE_CONFIG[mode];
 
+  const handleBulkAction = async (action: AiAction, additionalInstruction: string) => {
+    await workspaceRef.current?.runBulkAction(action, additionalInstruction);
+  };
+
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-[var(--color-background)]">
-      <header className="shrink-0 border-b border-[var(--color-border)] bg-white">
-        <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6">
+    <div className="flex h-screen flex-col overflow-hidden bg-[var(--color-background)]">
+      <header className="h-14 shrink-0 border-b border-[var(--color-border)] bg-white">
+        <div className="flex h-full items-center justify-between gap-4 px-5">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-accent)] text-white">
               <AudioWaveIcon className="h-4 w-4" />
@@ -30,26 +54,46 @@ export function Workbench() {
                 游戏音频文档润色与翻译
               </p>
             </div>
+            <span className="ml-1 hidden items-center gap-1.5 rounded-full bg-[var(--color-accent-subtle)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-accent)] sm:inline-flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" aria-hidden="true" />
+              {config.label}
+            </span>
           </div>
 
-          <ModeToggle mode={mode} onChange={setMode} />
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="打开全局设置"
+            >
+              <SettingsIcon className="h-4 w-4" />
+            </Button>
+            <ModeToggle mode={mode} onChange={setMode} />
+          </div>
         </div>
       </header>
 
-      <div className="shrink-0 border-b border-[var(--color-border-subtle)] bg-[var(--color-background)]">
-        <div className="mx-auto max-w-[1600px] px-4 py-2 sm:px-6">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--color-accent-subtle)] px-2.5 py-0.5 text-xs font-medium text-[var(--color-accent)]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" aria-hidden="true" />
-            {config.label}
-          </span>
-        </div>
+      <div className="relative flex h-[calc(100vh-3.5rem)] min-h-0">
+        <FunctionSidebar
+          terms={terms}
+          onTermsChange={setTerms}
+          hasDocument={hasDocument}
+          isProcessing={isProcessing}
+          onBulkAction={handleBulkAction}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+        <TripleColumnWorkspace
+          ref={workspaceRef}
+          mode={mode}
+          terms={terms}
+          onProcessingChange={setIsProcessing}
+          onDocumentChange={setHasDocument}
+        />
       </div>
 
-      <main className="mx-auto min-h-0 w-full max-w-[1600px] flex-1 p-4 sm:p-6">
-        <div className="h-full overflow-hidden rounded-xl border border-[var(--color-border)] bg-white shadow-sm">
-          <DocumentWorkspace />
-        </div>
-      </main>
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
     </div>
   );
 }

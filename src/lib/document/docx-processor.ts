@@ -69,6 +69,92 @@ function walkTextNodes(root: XmlNode, nodes: XmlElement[]) {
   }
 }
 
+function collectParagraphElements(root: XmlNode, paragraphs: XmlElement[]) {
+  for (let i = 0; i < root.childNodes.length; i += 1) {
+    const node = root.childNodes[i];
+    if (!isElement(node)) continue;
+
+    if (node.localName === "p" && node.namespaceURI === W_NS) {
+      paragraphs.push(node);
+    }
+
+    collectParagraphElements(node, paragraphs);
+  }
+}
+
+function getParagraphText(paragraph: XmlElement): string {
+  const textNodes: XmlElement[] = [];
+  walkTextNodes(paragraph, textNodes);
+  return textNodes.map(getTextNodeValue).join("");
+}
+
+function collectTextRuns(paragraph: XmlElement): XmlElement[] {
+  const runs: XmlElement[] = [];
+
+  for (let i = 0; i < paragraph.childNodes.length; i += 1) {
+    const node = paragraph.childNodes[i];
+    if (!isElement(node)) continue;
+    if (node.localName === "r" && node.namespaceURI === W_NS) {
+      runs.push(node);
+    }
+  }
+
+  return runs;
+}
+
+function getRunText(run: XmlElement): string {
+  const textNodes: XmlElement[] = [];
+  walkTextNodes(run, textNodes);
+  return textNodes.map(getTextNodeValue).join("");
+}
+
+function getOrCreateTextNodeInRun(run: XmlElement): XmlElement | null {
+  const textNodes: XmlElement[] = [];
+  walkTextNodes(run, textNodes);
+  if (textNodes[0]) return textNodes[0];
+
+  const ownerDocument = run.ownerDocument;
+  if (!ownerDocument) return null;
+
+  const textNode = ownerDocument.createElementNS(W_NS, "w:t");
+  run.appendChild(textNode);
+  return textNode;
+}
+
+function setParagraphText(paragraph: XmlElement, text: string): boolean {
+  const runs = collectTextRuns(paragraph);
+
+  if (runs.length > 0) {
+    const primaryRun = runs.find((run) => getRunText(run).trim().length > 0) ?? runs[0];
+    const primaryTextNode = getOrCreateTextNodeInRun(primaryRun);
+    if (!primaryTextNode) return false;
+
+    setTextNodeValue(primaryTextNode, text);
+
+    for (const run of runs) {
+      if (run === primaryRun) continue;
+      const textNodes: XmlElement[] = [];
+      walkTextNodes(run, textNodes);
+      for (const node of textNodes) {
+        setTextNodeValue(node, "");
+      }
+    }
+
+    return true;
+  }
+
+  const textNodes: XmlElement[] = [];
+  walkTextNodes(paragraph, textNodes);
+  if (textNodes.length === 0) return false;
+
+  setTextNodeValue(textNodes[0], text);
+  for (let i = 1; i < textNodes.length; i += 1) {
+    setTextNodeValue(textNodes[i], "");
+  }
+
+  return true;
+}
+
 function countStructuralElements(root: XmlNode, stats: DocxExtractStats) {
   if (!isElement(root)) return;
 
@@ -111,7 +197,6 @@ function extractBlocksFromPart(part: DocxPart, xml: string): {
   stats: DocxExtractStats;
 } {
   const doc = parseXmlDocument(xml, part.path);
-  const textNodes = walkAndCollectTextNodes(doc);
   const stats: DocxExtractStats = {
     preservedImages: 0,
     preservedTables: 0,
@@ -121,18 +206,19 @@ function extractBlocksFromPart(part: DocxPart, xml: string): {
     countStructuralElements(doc.documentElement, stats);
   }
 
-  const blocks: TextBlock[] = [];
-  let skippedEmpty = 0;
+  const paragraphs: XmlElement[] = [];
+  if (doc.documentElement) {
+    collectParagraphElements(doc.documentElement, paragraphs);
+  }
 
-  textNodes.forEach((node, index) => {
-    const text = getTextNodeValue(node);
-    if (!text.trim()) {
-      skippedEmpty += 1;
-      return;
-    }
+  const blocks: TextBlock[] = [];
+
+  paragraphs.forEach((paragraph, index) => {
+    const text = getParagraphText(paragraph);
+    if (!text.trim()) return;
 
     blocks.push({
-      id: `${part.key}-t-${index}`,
+      id: `${part.key}-p-${index}`,
       text,
       meta: {
         part: part.key,
@@ -152,14 +238,28 @@ function walkAndCollectTextNodes(doc: XmlDocument): XmlElement[] {
   return nodes;
 }
 
-function parseBlockId(id: string): { partKey: string; nodeIndex: number } | null {
-  const match = id.match(/^(.+)-t-(\d+)$/);
-  if (!match) return null;
+function parseBlockId(
+  id: string,
+): { partKey: string; kind: "p" | "t"; index: number } | null {
+  const paragraphMatch = id.match(/^(.+)-p-(\d+)$/);
+  if (paragraphMatch) {
+    return {
+      partKey: paragraphMatch[1],
+      kind: "p",
+      index: Number.parseInt(paragraphMatch[2], 10),
+    };
+  }
 
-  return {
-    partKey: match[1],
-    nodeIndex: Number.parseInt(match[2], 10),
-  };
+  const textMatch = id.match(/^(.+)-t-(\d+)$/);
+  if (textMatch) {
+    return {
+      partKey: textMatch[1],
+      kind: "t",
+      index: Number.parseInt(textMatch[2], 10),
+    };
+  }
+
+  return null;
 }
 
 export function extractDocxBlocks(
@@ -189,7 +289,12 @@ export function extractDocxBlocks(
     blocks.push(...partBlocks);
     aggregateStats.preservedImages += stats.preservedImages;
     aggregateStats.preservedTables += stats.preservedTables;
-    skippedEmpty += walkAndCollectTextNodes(parseXmlDocument(xml, part.path)).length - partBlocks.length;
+    const partDoc = parseXmlDocument(xml, part.path);
+    const partParagraphs: XmlElement[] = [];
+    if (partDoc.documentElement) {
+      collectParagraphElements(partDoc.documentElement, partParagraphs);
+    }
+    skippedEmpty += partParagraphs.length - partBlocks.length;
   }
 
   if (blocks.length === 0) {
@@ -219,7 +324,8 @@ export function injectDocxBlocks(
 ): InjectResult {
   const zip = new PizZip(originalBuffer);
   const parts = getEditableParts(zip);
-  const updatesByPart = new Map<string, Map<number, string>>();
+  const paragraphUpdatesByPart = new Map<string, Map<number, string>>();
+  const textUpdatesByPart = new Map<string, Map<number, string>>();
   const skippedIds: string[] = [];
 
   for (const update of updates) {
@@ -229,35 +335,61 @@ export function injectDocxBlocks(
       continue;
     }
 
-    if (!updatesByPart.has(parsed.partKey)) {
-      updatesByPart.set(parsed.partKey, new Map());
+    const bucket =
+      parsed.kind === "p"
+        ? paragraphUpdatesByPart
+        : textUpdatesByPart;
+
+    if (!bucket.has(parsed.partKey)) {
+      bucket.set(parsed.partKey, new Map());
     }
 
-    updatesByPart.get(parsed.partKey)!.set(parsed.nodeIndex, update.text);
+    bucket.get(parsed.partKey)!.set(parsed.index, update.text);
   }
 
   let appliedCount = 0;
 
   for (const part of parts) {
-    const partUpdates = updatesByPart.get(part.key);
-    if (!partUpdates || partUpdates.size === 0) continue;
+    const partParagraphUpdates = paragraphUpdatesByPart.get(part.key);
+    const partTextUpdates = textUpdatesByPart.get(part.key);
+    if (!partParagraphUpdates?.size && !partTextUpdates?.size) continue;
 
     const file = zip.file(part.path);
     const xml = file?.asText();
     if (!xml) continue;
 
     const doc = parseXmlDocument(xml, part.path);
-    const textNodes = walkAndCollectTextNodes(doc);
 
-    for (const [nodeIndex, text] of partUpdates) {
-      const node = textNodes[nodeIndex];
-      if (!node) {
-        skippedIds.push(`${part.key}-t-${nodeIndex}`);
-        continue;
+    if (partParagraphUpdates?.size) {
+      const paragraphs: XmlElement[] = [];
+      if (doc.documentElement) {
+        collectParagraphElements(doc.documentElement, paragraphs);
       }
 
-      setTextNodeValue(node, text);
-      appliedCount += 1;
+      for (const [paragraphIndex, text] of partParagraphUpdates) {
+        const paragraph = paragraphs[paragraphIndex];
+        if (!paragraph || !setParagraphText(paragraph, text)) {
+          skippedIds.push(`${part.key}-p-${paragraphIndex}`);
+          continue;
+        }
+
+        appliedCount += 1;
+      }
+    }
+
+    if (partTextUpdates?.size) {
+      const textNodes = walkAndCollectTextNodes(doc);
+
+      for (const [nodeIndex, text] of partTextUpdates) {
+        const node = textNodes[nodeIndex];
+        if (!node) {
+          skippedIds.push(`${part.key}-t-${nodeIndex}`);
+          continue;
+        }
+
+        setTextNodeValue(node, text);
+        appliedCount += 1;
+      }
     }
 
     const serializer = new XMLSerializer();

@@ -1,5 +1,15 @@
 export const WORKSPACE_SESSION_VERSION = 1 as const;
 
+type StoredWorkspaceSession = {
+  version: typeof WORKSPACE_SESSION_VERSION;
+  documentKind: "docx" | "xlsx";
+  fileName: string;
+  outputEditorKey: number;
+  sourceBuffer: Uint8Array;
+  outputBuffer: Uint8Array;
+  savedAt: number;
+};
+
 export type PersistedWorkspaceSession = {
   version: typeof WORKSPACE_SESSION_VERSION;
   documentKind: "docx" | "xlsx";
@@ -9,6 +19,22 @@ export type PersistedWorkspaceSession = {
   outputBuffer: ArrayBuffer;
   savedAt: number;
 };
+
+function toStoredSession(session: PersistedWorkspaceSession): StoredWorkspaceSession {
+  return {
+    ...session,
+    sourceBuffer: new Uint8Array(session.sourceBuffer),
+    outputBuffer: new Uint8Array(session.outputBuffer),
+  };
+}
+
+function fromStoredSession(stored: StoredWorkspaceSession): PersistedWorkspaceSession {
+  return {
+    ...stored,
+    sourceBuffer: stored.sourceBuffer.slice().buffer,
+    outputBuffer: stored.outputBuffer.slice().buffer,
+  };
+}
 
 const DB_NAME = "audiodoc-workspace";
 const STORE_NAME = "session";
@@ -53,19 +79,19 @@ function runTransaction<T>(
 }
 
 export async function saveWorkspaceSession(session: PersistedWorkspaceSession): Promise<void> {
-  await runTransaction("readwrite", (store) => store.put(session, SESSION_KEY));
+  await runTransaction("readwrite", (store) => store.put(toStoredSession(session), SESSION_KEY));
 }
 
 export async function loadWorkspaceSession(): Promise<PersistedWorkspaceSession | null> {
   try {
-    const result = await runTransaction<PersistedWorkspaceSession | undefined>("readonly", (store) =>
+    const result = await runTransaction<StoredWorkspaceSession | undefined>("readonly", (store) =>
       store.get(SESSION_KEY),
     );
     if (!result || result.version !== WORKSPACE_SESSION_VERSION) return null;
-    if (!(result.sourceBuffer instanceof ArrayBuffer) || !(result.outputBuffer instanceof ArrayBuffer)) {
+    if (!(result.sourceBuffer instanceof Uint8Array) || !(result.outputBuffer instanceof Uint8Array)) {
       return null;
     }
-    return result;
+    return fromStoredSession(result);
   } catch {
     return null;
   }

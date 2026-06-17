@@ -225,6 +225,37 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
       }
     }, [buildSessionSnapshot, persistSession]);
 
+    const persistWorkspaceQuietly = useCallback(async (): Promise<boolean> => {
+      return snapshotSession({ syncMemory: false });
+    }, [snapshotSession]);
+
+    const persistWorkspaceQuietlyWithOutputBuffer = useCallback(
+      async (outputBuffer: ArrayBuffer): Promise<boolean> => {
+        if (!documentKind || !fileName) return false;
+
+        let sourceBuffer = documentKind === "docx" ? await exportDocxEditor(sourceDocxRef.current) : null;
+        if (!sourceBuffer && sourceFile) {
+          sourceBuffer = await sourceFile.arrayBuffer();
+        }
+        if (!sourceBuffer) return false;
+
+        await persistSession(
+          {
+            version: WORKSPACE_SESSION_VERSION,
+            documentKind,
+            fileName,
+            outputEditorKey,
+            sourceBuffer,
+            outputBuffer,
+            savedAt: Date.now(),
+          },
+          { syncMemory: false },
+        );
+        return true;
+      },
+      [documentKind, fileName, outputEditorKey, persistSession, sourceFile],
+    );
+
     useEffect(() => {
       if (hydratedRef.current) return;
       hydratedRef.current = true;
@@ -240,6 +271,15 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
       return () => {
         void snapshotSession({ syncMemory: true });
       };
+    }, [snapshotSession]);
+
+    useEffect(() => {
+      const handlePageHide = () => {
+        void snapshotSession({ syncMemory: false });
+      };
+
+      window.addEventListener("pagehide", handlePageHide);
+      return () => window.removeEventListener("pagehide", handlePageHide);
     }, [snapshotSession]);
 
     useEffect(() => {
@@ -374,13 +414,15 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
       bumpOutputEditorKey();
       await outputGateRef.current.waitForOutputReady("docx");
       await waitForDocxEditorDocumentReady(outputDocxRef.current);
-    }, [bumpOutputEditorKey, setOutputFile]);
+      await persistWorkspaceQuietlyWithOutputBuffer(buffer);
+    }, [bumpOutputEditorKey, persistWorkspaceQuietlyWithOutputBuffer, setOutputFile]);
 
     const handleApplyLocalAi = useCallback(async (anchor: SelectionAnchor, text: string): Promise<boolean> => {
       if (anchor.type === "word" && outputDocxRef.current) {
         const wordAnchor = resolveWordAnchorRange(outputDocxRef.current, anchor);
 
         if (applyWordAnchor(outputDocxRef.current, wordAnchor, text)) {
+          await persistWorkspaceQuietly();
           return true;
         }
 
@@ -397,11 +439,15 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
       }
 
       if (anchor.type === "excel" && outputExcelRef.current) {
-        return applyExcelAnchor(outputExcelRef.current, anchor, text);
+        const success = applyExcelAnchor(outputExcelRef.current, anchor, text);
+        if (success) {
+          await persistWorkspaceQuietly();
+        }
+        return success;
       }
 
       return false;
-    }, [outputFile?.name, refreshOutputDocxFromBuffer, sourceFile?.name]);
+    }, [outputFile?.name, persistWorkspaceQuietly, refreshOutputDocxFromBuffer, sourceFile?.name]);
 
     const runBulkAction = useCallback(
       async (action: AiAction, additionalInstruction: string) => {
@@ -573,6 +619,7 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
           }
 
           if (!controller.signal.aborted) {
+            await persistWorkspaceQuietly();
             showCompletionNotice(action);
           }
         } catch (bulkError) {
@@ -596,6 +643,7 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
         modelName,
         onProcessingChange,
         outputFile,
+        persistWorkspaceQuietly,
         polishIronRulesPrompt,
         refreshOutputDocxFromBuffer,
         setOutputFile,

@@ -1,8 +1,63 @@
 # AudioDoc AI 开发备忘
 
-> 更新日期：2026-06-17  
-> 当前分支：`main`（最近提交 `374104c`）  
+> 更新日期：2026-06-23  
+> 当前分支：`main`  
 > 用途：记录今日开发进度、未完成事项与已知问题，便于后续继续。
+
+---
+
+## 2026-06-23 Codex 修改记录
+
+### 本次已完成
+
+| 能力 | 说明 | 相关文件 |
+|------|------|----------|
+| 自动保存状态反馈 | 工作区底部右侧显示「正在自动保存…」「已自动保存」或保存失败原因，便于判断刷新前数据是否落盘 | `src/components/workspace/TripleColumnWorkspace.tsx` |
+| 局部 Word 原地替换保存一致性 | `applyWordAnchor` 原地替换成功后，立即导出当前编辑器内容，更新 `outputFile` 并将最新 `outputBuffer` 写入 IndexedDB，减少刷新/恢复拿到旧处理后文档的风险 | `src/components/workspace/TripleColumnWorkspace.tsx` |
+| 工程告警清理 | 移除未使用类型导入，并将 `setProcessing` 改为稳定 callback，清掉 lint warning | `src/components/workspace/TripleColumnWorkspace.tsx` |
+| 版本号对齐 | `package-lock.json` 版本号与 `package.json` 的 `0.2.0-dev` 对齐 | `package-lock.json` |
+
+### 已验证
+
+- GitHub `origin/main` 与本地 `main` 对比过，修改前两边提交一致。
+- `npm run lint`：通过，无 warning。
+- `npm run build`：通过。
+- 本地首页浏览器打开成功，`AudioDoc AI` 工作台正常渲染，控制台无 error。
+
+### 本地启动注意
+
+macOS 当前环境直接 `npm run dev` 可能出现：
+
+```bash
+Watchpack Error (watcher): Error: EMFILE: too many open files, watch
+```
+
+可临时使用轮询模式启动：
+
+```bash
+WATCHPACK_POLLING=true WATCHPACK_POLLING_INTERVAL=1000 npm run dev
+```
+
+Windows 明天测试时如无文件监听问题，优先使用常规命令：
+
+```bash
+npm run dev
+```
+
+### Windows 回归测试重点
+
+1. 普通 Word 段落：局部翻译后观察右下角是否出现「已自动保存」，刷新后处理后文档是否保留最新内容。
+2. Word 表格内文本：局部翻译/润色后检查是否替换到正确位置，是否出现整栏 loading 或位置错乱。
+3. 加粗/混排/跨 run 文本：连续多次局部翻译，检查是否出现叠字、漏替换或格式异常。
+4. 翻译后立即刷新：等待「已自动保存」出现后刷新；也可测试极快刷新，确认最坏情况下是否有丢最后一笔修改。
+5. 一键翻译/润色：完成后确认自动保存提示出现，刷新恢复是否正常。
+6. 术语库跳转：处理后文档有改动时进入 `/terminology` 再返回，确认文档没有丢失。
+
+### 仍需继续观察
+
+- XML 回退路径仍会 remount 第三栏编辑器，局部翻译偶发 loading 的根因没有彻底消除。
+- `pagehide` / `visibilitychange` 仍是异步 IndexedDB 保存，强杀进程或极快关闭浏览器仍不能 100% 保证最后一次修改写入。
+- Excel 原格式导出仍是占位，未在本次处理。
 
 ---
 
@@ -111,7 +166,7 @@ Persistence
 **局部翻译写入链（Word）：**
 
 1. `FloatingAiMenu` → `handleApplyLocalAi`
-2. 优先 `applyWordAnchor`（不 remount）→ `persistWorkspaceQuietly()`（仅 IDB）
+2. 优先 `applyWordAnchor`（不 remount）→ 导出当前编辑器 buffer → 更新 `outputFile` + 写入 IDB
 3. 失败 → `applyLocalWordSelection`（XML）→ `refreshOutputDocxFromBuffer`（remount）→ `persistWorkspaceQuietlyWithOutputBuffer`
 
 ---
@@ -120,7 +175,7 @@ Persistence
 
 1. **专项测试局部翻译**：普通段落 / 表格 / 加粗混排 / 连续多次局部翻译 / 翻译后立即 F5。
 2. **统一局部替换策略**：评估能否扩大 PM 原地替换覆盖面，减少 XML remount；或 remount 时做无闪烁过渡。
-3. **保存反馈**：局部翻译完成后轻量 toast「已自动保存」；保存失败时明显告警。
+3. **保存安全继续增强**：必要时增加 `beforeunload` 警告，以及更明确的未保存/保存失败状态。
 4. **Excel 导出与批量流程**补齐。
 5. **术语库增强**：从 AI 译文一键填入、导入 replace 模式、项目级术语库。
 6. **工作区 UI**：「清除临时会话」、IDB 配额错误处理。

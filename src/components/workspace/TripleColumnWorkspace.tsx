@@ -35,7 +35,6 @@ import {
 import {
   ACCEPT_DOCUMENT_TYPES,
   detectDocumentKind,
-  type DocumentKind,
 } from "@/lib/document/detect-kind";
 import {
   WORKSPACE_SESSION_VERSION,
@@ -74,6 +73,12 @@ type TripleColumnWorkspaceProps = {
   mode: DocMode;
   onProcessingChange?: (isProcessing: boolean) => void;
 };
+
+type SaveStatus =
+  | { state: "idle" }
+  | { state: "saving"; message: string }
+  | { state: "saved"; message: string }
+  | { state: "error"; message: string };
 
 export type TripleColumnWorkspaceHandle = {
   runBulkAction: (action: AiAction, additionalInstruction: string) => Promise<void>;
@@ -146,9 +151,27 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
       message: string;
       fading: boolean;
     } | null>(null);
+    const [saveStatus, setSaveStatus] = useState<SaveStatus>({ state: "idle" });
     const completionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const saveStatusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const snapshotInFlightRef = useRef<Promise<boolean> | null>(null);
     const hydratedRef = useRef(false);
+
+    const showSaveStatus = useCallback((status: SaveStatus) => {
+      if (saveStatusTimerRef.current) {
+        clearTimeout(saveStatusTimerRef.current);
+        saveStatusTimerRef.current = null;
+      }
+
+      setSaveStatus(status);
+
+      if (status.state === "saved" || status.state === "error") {
+        saveStatusTimerRef.current = setTimeout(() => {
+          setSaveStatus({ state: "idle" });
+          saveStatusTimerRef.current = null;
+        }, status.state === "saved" ? 2200 : 5000);
+      }
+    }, []);
 
     const buildSessionSnapshot = useCallback(async (): Promise<PersistedWorkspaceSession | null> => {
       if (!documentKind || !fileName) return null;
@@ -211,10 +234,21 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
       const syncMemory = options?.syncMemory ?? true;
 
       const task = (async () => {
-        const session = await buildSessionSnapshot();
-        if (!session) return false;
-        await persistSession(session, { syncMemory });
-        return true;
+        try {
+          showSaveStatus({ state: "saving", message: "正在自动保存…" });
+          const session = await buildSessionSnapshot();
+          if (!session) {
+            showSaveStatus({ state: "idle" });
+            return false;
+          }
+          await persistSession(session, { syncMemory });
+          showSaveStatus({ state: "saved", message: "已自动保存" });
+          return true;
+        } catch (saveError) {
+          const message = saveError instanceof Error ? saveError.message : "自动保存失败";
+          showSaveStatus({ state: "error", message: `自动保存失败：${message}` });
+          return false;
+        }
       })();
 
       snapshotInFlightRef.current = task;
@@ -223,7 +257,7 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
       } finally {
         snapshotInFlightRef.current = null;
       }
-    }, [buildSessionSnapshot, persistSession]);
+    }, [buildSessionSnapshot, persistSession, showSaveStatus]);
 
     const persistWorkspaceQuietly = useCallback(async (): Promise<boolean> => {
       return snapshotSession({ syncMemory: false });
@@ -239,21 +273,29 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
         }
         if (!sourceBuffer) return false;
 
-        await persistSession(
-          {
-            version: WORKSPACE_SESSION_VERSION,
-            documentKind,
-            fileName,
-            outputEditorKey,
-            sourceBuffer,
-            outputBuffer,
-            savedAt: Date.now(),
-          },
-          { syncMemory: false },
-        );
-        return true;
+        try {
+          showSaveStatus({ state: "saving", message: "正在自动保存…" });
+          await persistSession(
+            {
+              version: WORKSPACE_SESSION_VERSION,
+              documentKind,
+              fileName,
+              outputEditorKey,
+              sourceBuffer,
+              outputBuffer,
+              savedAt: Date.now(),
+            },
+            { syncMemory: false },
+          );
+          showSaveStatus({ state: "saved", message: "已自动保存" });
+          return true;
+        } catch (saveError) {
+          const message = saveError instanceof Error ? saveError.message : "自动保存失败";
+          showSaveStatus({ state: "error", message: `自动保存失败：${message}` });
+          return false;
+        }
       },
-      [documentKind, fileName, outputEditorKey, persistSession, sourceFile],
+      [documentKind, fileName, outputEditorKey, persistSession, showSaveStatus, sourceFile],
     );
 
     useEffect(() => {
@@ -316,13 +358,16 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
         if (completionTimerRef.current) {
           clearTimeout(completionTimerRef.current);
         }
+        if (saveStatusTimerRef.current) {
+          clearTimeout(saveStatusTimerRef.current);
+        }
       };
     }, []);
 
-    const setProcessing = (value: boolean) => {
+    const setProcessing = useCallback((value: boolean) => {
       setIsBulkProcessing(value);
       onProcessingChange?.(value);
-    };
+    }, [onProcessingChange]);
 
     const handleUploadClick = () => {
       setError(null);
@@ -422,7 +467,17 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
         const wordAnchor = resolveWordAnchorRange(outputDocxRef.current, anchor);
 
         if (applyWordAnchor(outputDocxRef.current, wordAnchor, text)) {
-          await persistWorkspaceQuietly();
+          const saved = await outputDocxRef.current.save();
+          if (saved?.byteLength) {
+            const nextFile = createDocxFileFromBuffer(
+              saved,
+              outputFile?.name ?? sourceFile?.name ?? "document.docx",
+            );
+            setOutputFile(nextFile);
+            await persistWorkspaceQuietlyWithOutputBuffer(saved);
+          } else {
+            await persistWorkspaceQuietly();
+          }
           return true;
         }
 
@@ -447,7 +502,14 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
       }
 
       return false;
-    }, [outputFile?.name, persistWorkspaceQuietly, refreshOutputDocxFromBuffer, sourceFile?.name]);
+    }, [
+      outputFile?.name,
+      persistWorkspaceQuietly,
+      persistWorkspaceQuietlyWithOutputBuffer,
+      refreshOutputDocxFromBuffer,
+      setOutputFile,
+      sourceFile?.name,
+    ]);
 
     const runBulkAction = useCallback(
       async (action: AiAction, additionalInstruction: string) => {
@@ -641,12 +703,12 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
         feedbackModePrompt,
         mode,
         modelName,
-        onProcessingChange,
         outputFile,
         persistWorkspaceQuietly,
         polishIronRulesPrompt,
         refreshOutputDocxFromBuffer,
         setOutputFile,
+        setProcessing,
         sourceFile,
         sourceSheets,
         targetLanguage,
@@ -974,6 +1036,23 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
               role="alert"
             >
               {error}
+            </p>
+          </div>
+        )}
+
+        {saveStatus.state !== "idle" && (
+          <div className="pointer-events-none absolute bottom-4 right-4 z-40">
+            <p
+              className={cn(
+                "rounded-lg border px-3 py-2 text-xs shadow-sm",
+                saveStatus.state === "error"
+                  ? "border-red-200 bg-red-50 text-red-700"
+                  : "border-[var(--color-border)] bg-white text-[var(--color-text-secondary)]",
+              )}
+              role={saveStatus.state === "error" ? "alert" : "status"}
+              aria-live="polite"
+            >
+              {saveStatus.message}
             </p>
           </div>
         )}

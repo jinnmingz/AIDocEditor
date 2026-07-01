@@ -219,24 +219,77 @@ export function injectTranslatedNodes(params: {
   return { ...excelResult, skipped: 0 };
 }
 
-/**
- * 解析模型返回的 JSON（容忍 markdown 代码块包裹）。
- */
-export function parseTranslatedNodeMap(raw: string, expectedKeys: string[]): TextNodeMap {
+function extractJsonObjectText(raw: string): string {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const jsonText = fenced?.[1]?.trim() ?? trimmed;
+  if (fenced?.[1]?.trim()) {
+    return fenced[1].trim();
+  }
 
-  const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+  const start = trimmed.indexOf("{");
+  if (start < 0) {
+    return trimmed;
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = start; index < trimmed.length; index += 1) {
+    const char = trimmed[index];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (char === "\\") {
+        escaped = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (char === "{") {
+      depth += 1;
+    } else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return trimmed.slice(start, index + 1);
+      }
+    }
+  }
+
+  return trimmed.slice(start);
+}
+
+/**
+ * 解析模型返回的 JSON（容忍 markdown 代码块包裹与前后说明文字）。
+ */
+export function parseTranslatedNodeMap(raw: string, expectedKeys: string[]): TextNodeMap {
+  const jsonText = extractJsonObjectText(raw);
+
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(jsonText) as Record<string, unknown>;
+  } catch (error) {
+    const hint = error instanceof Error ? error.message : "未知解析错误";
+    throw new Error(`模型返回的 JSON 无法解析（${hint}）`);
+  }
+
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("AI 返回的不是有效 JSON 对象");
+    throw new Error("模型返回的不是有效 JSON 对象");
   }
 
   const result: TextNodeMap = {};
   for (const key of expectedKeys) {
     const value = parsed[key];
     if (typeof value !== "string") {
-      throw new Error(`AI 返回缺少或类型错误的 key: ${key}`);
+      throw new Error(`模型返回缺少或类型错误的 key: ${key}`);
     }
     result[key] = value;
   }

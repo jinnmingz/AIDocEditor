@@ -568,6 +568,11 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
           return;
         }
 
+        if (!apiKey?.trim()) {
+          setError("请先在设置中填写您自己的 API Key");
+          return;
+        }
+
         bulkAbortRef.current?.abort();
         const controller = new AbortController();
         bulkAbortRef.current = controller;

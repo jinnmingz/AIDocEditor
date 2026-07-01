@@ -1,18 +1,16 @@
 import { buildLocalSystemPrompt, buildLocalUserPrompt } from "@/lib/ai/local-prompts";
 import { buildSystemPrompt, buildUserPrompt } from "@/lib/ai/prompts";
+import {
+  requireApiKey,
+  resolveApiBaseUrl,
+  resolveModelName,
+} from "@/lib/ai/resolve-api-credentials";
 import { DEFAULT_TARGET_LANGUAGE } from "@/lib/ai/translation-languages";
 import type { AiProcessRequest } from "@/lib/ai/types";
 
 export const runtime = "nodejs";
 
 const encoder = new TextEncoder();
-
-function mockStreamText(text: string, action: AiProcessRequest["action"]): string {
-  if (action === "translate") {
-    return `[译] ${text}`;
-  }
-  return text.replace(/\s+/g, " ").trim();
-}
 
 async function streamOpenAi(
   request: AiProcessRequest,
@@ -112,21 +110,6 @@ async function streamOpenAi(
   });
 }
 
-function createMockStream(text: string, action: AiProcessRequest["action"]): ReadableStream<Uint8Array> {
-  const output = mockStreamText(text, action);
-
-  return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const chunkSize = Math.max(1, Math.floor(output.length / 24));
-      for (let i = 0; i < output.length; i += chunkSize) {
-        controller.enqueue(encoder.encode(output.slice(i, i + chunkSize)));
-        await new Promise((resolve) => setTimeout(resolve, 30));
-      }
-      controller.close();
-    },
-  });
-}
-
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as Partial<AiProcessRequest>;
@@ -147,16 +130,11 @@ export async function POST(request: Request) {
       modelName: body.modelName,
     };
 
-    const apiKey = payload.apiKey || process.env.OPENAI_API_KEY;
-    const baseUrl = (payload.apiBaseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(
-      /\/$/,
-      "",
-    );
-    const model = payload.modelName || process.env.OPENAI_MODEL || "gpt-4o-mini";
+    const apiKey = requireApiKey(payload.apiKey);
+    const baseUrl = resolveApiBaseUrl(payload.apiBaseUrl);
+    const model = resolveModelName(payload.modelName, "gpt-4o-mini");
 
-    const stream = apiKey
-      ? await streamOpenAi(payload, apiKey, baseUrl, model)
-      : createMockStream(payload.text, payload.action);
+    const stream = await streamOpenAi(payload, apiKey, baseUrl, model);
 
     return new Response(stream, {
       headers: {

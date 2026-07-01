@@ -80,7 +80,7 @@ export function DocxEigenpalEditor({
         author="AudioDoc AI"
         mode="editing"
         showToolbar
-        showZoomControl
+        showZoomControl={false}
         showMarginGuides
         showRuler
         initialZoom={1}

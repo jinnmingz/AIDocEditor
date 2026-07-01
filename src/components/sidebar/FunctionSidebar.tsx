@@ -36,6 +36,8 @@ export function FunctionSidebar({
   const setPolishAdditionalInstruction = useSettingsStore(
     (state) => state.setPolishAdditionalInstruction,
   );
+  const apiKey = useSettingsStore((state) => state.apiKey);
+  const hasApiKey = Boolean(apiKey.trim());
 
   const [activeAction, setActiveAction] = useState<AiAction | null>(null);
 
@@ -85,7 +87,7 @@ export function FunctionSidebar({
             <Button
               type="button"
               className="w-full gap-1.5"
-              disabled={!hasDocument || isProcessing}
+              disabled={!hasDocument || isProcessing || !hasApiKey}
               onClick={() => void runAction("translate")}
             >
               {isProcessing && activeAction === "translate" ? (
@@ -116,7 +118,7 @@ export function FunctionSidebar({
               type="button"
               variant="outline"
               className="w-full gap-1.5"
-              disabled={!hasDocument || isProcessing}
+              disabled={!hasDocument || isProcessing || !hasApiKey}
               onClick={() => void runAction("polish")}
             >
               {isProcessing && activeAction === "polish" ? (
@@ -128,6 +130,12 @@ export function FunctionSidebar({
             </Button>
           </div>
         </section>
+
+        {!hasApiKey ? (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            请先在下方「全局设置」填写您自己的 API Key，再使用翻译/润色。
+          </p>
+        ) : null}
 
         <TerminologyPanel />
       </div>

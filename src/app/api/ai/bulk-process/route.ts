@@ -1,32 +1,22 @@
-import type { AiProcessRequest } from "@/lib/ai/types";
 import type { BulkProcessRequest } from "@/lib/ai/bulk-process";
 import { buildBulkUserPrompt } from "@/lib/ai/build-system-prompt";
+import {
+  requireApiKey,
+  resolveApiBaseUrl,
+  resolveModelName,
+} from "@/lib/ai/resolve-api-credentials";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const encoder = new TextEncoder();
 
-function mockStreamText(text: string, action: BulkProcessRequest["action"]): string {
-  if (action === "translate") {
-    return `[译] ${text}`;
-  }
-  return text.replace(/\s+/g, " ").trim();
-}
-
 async function streamChatCompletion(
   request: BulkProcessRequest,
 ): Promise<ReadableStream<Uint8Array>> {
-  const apiKey = request.apiKey || process.env.OPENAI_API_KEY;
-  if (!apiKey) {
-    throw new Error("未配置 API Key");
-  }
-
-  const baseUrl = (request.apiBaseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(
-    /\/$/,
-    "",
-  );
-  const model = request.modelName || process.env.OPENAI_MODEL || "gpt-4o";
+  const apiKey = requireApiKey(request.apiKey);
+  const baseUrl = resolveApiBaseUrl(request.apiBaseUrl);
+  const model = resolveModelName(request.modelName);
 
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
@@ -99,21 +89,6 @@ async function streamChatCompletion(
   });
 }
 
-function createMockStream(text: string, action: AiProcessRequest["action"]): ReadableStream<Uint8Array> {
-  const output = mockStreamText(text, action);
-
-  return new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const chunkSize = Math.max(1, Math.floor(output.length / 28));
-      for (let i = 0; i < output.length; i += chunkSize) {
-        controller.enqueue(encoder.encode(output.slice(i, i + chunkSize)));
-        await new Promise((resolve) => setTimeout(resolve, 35));
-      }
-      controller.close();
-    },
-  });
-}
-
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as Partial<BulkProcessRequest>;
@@ -133,10 +108,7 @@ export async function POST(request: Request) {
       modelName: body.modelName,
     };
 
-    const hasApiKey = Boolean(payload.apiKey || process.env.OPENAI_API_KEY);
-    const stream = hasApiKey
-      ? await streamChatCompletion(payload)
-      : createMockStream(payload.text, payload.action);
+    const stream = await streamChatCompletion(payload);
 
     return new Response(stream, {
       headers: {

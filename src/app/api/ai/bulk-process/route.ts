@@ -3,6 +3,7 @@ import type { BulkProcessRequest } from "@/lib/ai/bulk-process";
 import { buildBulkUserPrompt } from "@/lib/ai/build-system-prompt";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const encoder = new TextEncoder();
 

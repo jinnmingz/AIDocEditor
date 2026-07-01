@@ -18,7 +18,7 @@ import {
   UploadIcon,
 } from "lucide-react";
 import { FloatingAiMenu } from "@/components/ai/FloatingAiMenu";
-import { DocxEigenpalEditorLazy } from "@/components/editors/DocxEigenpalEditorLazy";
+import { DocxEigenpalEditor } from "@/components/editors/DocxEigenpalEditor";
 import { exportDocxEditor } from "@/components/editors/DocxEigenpalEditor";
 import { FortuneSheetExcelEditor } from "@/components/editors/FortuneSheetExcelEditor";
 import { Button } from "@/components/ui/button";
@@ -42,9 +42,7 @@ import {
 } from "@/lib/document/workspace-session";
 import { createOutputReadyGate } from "@/lib/editor/clone-and-wait";
 import { exportFortuneSheetsToXlsxFile } from "@/lib/fortune-sheet/fortune-to-xlsx";
-import {
-  waitForDocxEditorDocumentReady,
-} from "@/lib/editor/docx-paragraph-inject";
+import { waitForDocxEditorDocumentReady } from "@/lib/editor/docx-paragraph-inject";
 import {
   extractDocxTextNodes,
   extractExcelTextNodes,
@@ -99,6 +97,19 @@ function createDocxFileFromBuffer(buffer: ArrayBuffer, fileName: string): File {
   return new File([buffer], fileName.toLowerCase().endsWith(".docx") ? fileName : `${fileName}.docx`, {
     type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   });
+}
+
+async function waitForOutputDocxRef(
+  getEditor: () => DocxEditorRef | null,
+  timeoutMs = 90_000,
+): Promise<DocxEditorRef> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const editor = getEditor();
+    if (editor) return editor;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  throw new Error("处理后文档尚未就绪，请稍后再试");
 }
 
 export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, TripleColumnWorkspaceProps>(
@@ -177,14 +188,15 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
       if (!documentKind || !fileName) return null;
 
       if (documentKind === "docx") {
-        let sourceBuffer = await exportDocxEditor(sourceDocxRef.current);
-        let outputBuffer = await exportDocxEditor(outputDocxRef.current);
+        // 优先读内存中的 File，避免 save() 编辑器导致左右两侧闪屏。
+        let sourceBuffer = sourceFile ? await sourceFile.arrayBuffer() : null;
+        let outputBuffer = outputFile ? await outputFile.arrayBuffer() : null;
 
-        if (!sourceBuffer && sourceFile) {
-          sourceBuffer = await sourceFile.arrayBuffer();
+        if (!outputBuffer) {
+          outputBuffer = await exportDocxEditor(outputDocxRef.current);
         }
-        if (!outputBuffer && outputFile) {
-          outputBuffer = await outputFile.arrayBuffer();
+        if (!sourceBuffer) {
+          sourceBuffer = await exportDocxEditor(sourceDocxRef.current);
         }
 
         if (!sourceBuffer || !outputBuffer) return null;
@@ -226,27 +238,34 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
       };
     }, [documentKind, fileName, outputEditorKey, outputFile, sourceFile]);
 
-    const snapshotSession = useCallback(async (options?: { syncMemory?: boolean }): Promise<boolean> => {
+    const snapshotSession = useCallback(async (options?: { syncMemory?: boolean; quiet?: boolean }): Promise<boolean> => {
       if (snapshotInFlightRef.current) {
         return snapshotInFlightRef.current;
       }
 
-      const syncMemory = options?.syncMemory ?? true;
+      const syncMemory = options?.syncMemory ?? false;
+      const quiet = options?.quiet ?? false;
 
       const task = (async () => {
         try {
-          showSaveStatus({ state: "saving", message: "正在自动保存…" });
+          if (!quiet) {
+            showSaveStatus({ state: "saving", message: "正在自动保存…" });
+          }
           const session = await buildSessionSnapshot();
           if (!session) {
-            showSaveStatus({ state: "idle" });
+            if (!quiet) showSaveStatus({ state: "idle" });
             return false;
           }
           await persistSession(session, { syncMemory });
-          showSaveStatus({ state: "saved", message: "已自动保存" });
+          if (!quiet) {
+            showSaveStatus({ state: "saved", message: "已自动保存" });
+          }
           return true;
         } catch (saveError) {
           const message = saveError instanceof Error ? saveError.message : "自动保存失败";
-          showSaveStatus({ state: "error", message: `自动保存失败：${message}` });
+          if (!quiet) {
+            showSaveStatus({ state: "error", message: `自动保存失败：${message}` });
+          }
           return false;
         }
       })();
@@ -260,21 +279,21 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
     }, [buildSessionSnapshot, persistSession, showSaveStatus]);
 
     const persistWorkspaceQuietly = useCallback(async (): Promise<boolean> => {
-      return snapshotSession({ syncMemory: false });
+      return snapshotSession({ syncMemory: false, quiet: true });
     }, [snapshotSession]);
 
     const persistWorkspaceQuietlyWithOutputBuffer = useCallback(
       async (outputBuffer: ArrayBuffer): Promise<boolean> => {
         if (!documentKind || !fileName) return false;
 
-        let sourceBuffer = documentKind === "docx" ? await exportDocxEditor(sourceDocxRef.current) : null;
-        if (!sourceBuffer && sourceFile) {
-          sourceBuffer = await sourceFile.arrayBuffer();
+        // 批量翻译后优先用磁盘上的原始文件，避免 save() 左侧编辑器导致闪屏。
+        let sourceBuffer = sourceFile ? await sourceFile.arrayBuffer() : null;
+        if (!sourceBuffer && documentKind === "docx") {
+          sourceBuffer = await exportDocxEditor(sourceDocxRef.current);
         }
         if (!sourceBuffer) return false;
 
         try {
-          showSaveStatus({ state: "saving", message: "正在自动保存…" });
           await persistSession(
             {
               version: WORKSPACE_SESSION_VERSION,
@@ -287,15 +306,12 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
             },
             { syncMemory: false },
           );
-          showSaveStatus({ state: "saved", message: "已自动保存" });
           return true;
-        } catch (saveError) {
-          const message = saveError instanceof Error ? saveError.message : "自动保存失败";
-          showSaveStatus({ state: "error", message: `自动保存失败：${message}` });
+        } catch {
           return false;
         }
       },
-      [documentKind, fileName, outputEditorKey, persistSession, showSaveStatus, sourceFile],
+      [documentKind, fileName, outputEditorKey, persistSession, sourceFile],
     );
 
     useEffect(() => {
@@ -453,14 +469,48 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
       return null;
     }, [documentKind]);
 
-    const refreshOutputDocxFromBuffer = useCallback(async (buffer: ArrayBuffer, name: string) => {
-      const nextFile = createDocxFileFromBuffer(buffer, name);
-      setOutputFile(nextFile);
-      bumpOutputEditorKey();
-      await outputGateRef.current.waitForOutputReady("docx");
-      await waitForDocxEditorDocumentReady(outputDocxRef.current);
-      await persistWorkspaceQuietlyWithOutputBuffer(buffer);
-    }, [bumpOutputEditorKey, persistWorkspaceQuietlyWithOutputBuffer, setOutputFile]);
+    const applyOutputDocxBuffer = useCallback(
+      async (buffer: ArrayBuffer, name: string, options?: { remount?: boolean }) => {
+        const nextFile = createDocxFileFromBuffer(buffer, name);
+        const shouldRemount = options?.remount ?? false;
+
+        if (shouldRemount) {
+          // 批量翻译：remount 右侧编辑器并载入译文（遮罩期间完成，避免看到半成品）。
+          const readyPromise = outputGateRef.current.waitForOutputReady("docx");
+          setOutputFile(nextFile);
+          bumpOutputEditorKey();
+          await readyPromise;
+          await waitForDocxEditorDocumentReady(outputDocxRef.current);
+          await persistWorkspaceQuietlyWithOutputBuffer(buffer);
+          return;
+        }
+
+        const editor = outputDocxRef.current;
+
+        if (editor) {
+          await editor.loadDocumentBuffer(buffer);
+          await waitForDocxEditorDocumentReady(editor);
+          setOutputFile(nextFile);
+          await persistWorkspaceQuietlyWithOutputBuffer(buffer);
+          return;
+        }
+
+        const readyPromise = outputGateRef.current.waitForOutputReady("docx");
+        setOutputFile(nextFile);
+        bumpOutputEditorKey();
+        await readyPromise;
+        await waitForDocxEditorDocumentReady(outputDocxRef.current);
+        await persistWorkspaceQuietlyWithOutputBuffer(buffer);
+      },
+      [bumpOutputEditorKey, persistWorkspaceQuietlyWithOutputBuffer, setOutputFile],
+    );
+
+    const refreshOutputDocxFromBuffer = useCallback(
+      async (buffer: ArrayBuffer, name: string) => {
+        await applyOutputDocxBuffer(buffer, name);
+      },
+      [applyOutputDocxBuffer],
+    );
 
     const handleApplyLocalAi = useCallback(async (anchor: SelectionAnchor, text: string): Promise<boolean> => {
       if (anchor.type === "word" && outputDocxRef.current) {
@@ -552,20 +602,19 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
             action === "translate" ? translateIronRulesPrompt : polishIronRulesPrompt;
           const systemPrompt = buildStructuredSystemPrompt(basePrompt, ironRulesPrompt);
 
-          // 2. 确保右侧编辑器就绪（展示用；Word 注入走 XML，不依赖 paraId 同步）
+          // 2. 等待右侧编辑器就绪（不 remount，避免「正在加载 Word 编辑器」）
           if (documentKind === "docx") {
-            if (!outputDocxRef.current) {
-              const cloned = await outputGateRef.current.cloneSourceToOutput(sourceFile);
-              setOutputFile(cloned);
-              bumpOutputEditorKey();
-              await outputGateRef.current.waitForOutputReady("docx");
+            if (!outputFile) {
+              setOutputFile(await cloneFile(sourceFile));
             }
-            await waitForDocxEditorDocumentReady(outputDocxRef.current);
+            const outputEditor = await waitForOutputDocxRef(() => outputDocxRef.current);
+            await waitForDocxEditorDocumentReady(outputEditor);
           } else if (!outputExcelRef.current) {
-            const cloned = await outputGateRef.current.cloneSourceToOutput(sourceFile);
-            setOutputFile(cloned);
-            bumpOutputEditorKey();
-            await outputGateRef.current.waitForOutputReady("xlsx");
+            if (!outputFile) {
+              setOutputFile(await cloneFile(sourceFile));
+            }
+            const readyPromise = outputGateRef.current.waitForOutputReady("xlsx");
+            await readyPromise;
           }
 
           if (controller.signal.aborted) return;
@@ -596,6 +645,8 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
           if (documentKind === "docx" && sourceFile) {
             const xmlNodes = extracted.nodes as DocxXmlTextNode[];
 
+            const outputName = outputFile?.name ?? sourceFile.name;
+
             try {
               const xmlResult = await injectDocxNodesViaXml(
                 sourceFile,
@@ -603,15 +654,7 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
                 translatedMap,
               );
 
-              if (xmlResult.buffer.byteLength > 0) {
-                await refreshOutputDocxFromBuffer(
-                  xmlResult.buffer,
-                  outputFile?.name ?? sourceFile.name,
-                );
-              }
-
-              applied = xmlResult.appliedCount;
-              failed = xmlNodes
+              const xmlFailed = xmlNodes
                 .filter((node) => translatedMap[node.key] !== node.text)
                 .filter((node) => xmlResult.skippedIds.includes(node.blockId))
                 .map((node) => node.key);
@@ -621,8 +664,15 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
                   translatedMap[node.key] !== undefined &&
                   translatedMap[node.key] === node.text,
               ).length;
+
+              if (xmlResult.buffer.byteLength > 0 && xmlResult.appliedCount > 0) {
+                await applyOutputDocxBuffer(xmlResult.buffer, outputName, { remount: true });
+              }
+
+              applied = xmlResult.appliedCount;
+              failed = xmlFailed;
             } catch (xmlError) {
-              // XML 注入失败时回退到编辑器 API
+              // XML 注入失败时回退到编辑器 API（仍走原地替换，不整页 reload）
               const docxResult = await injectDocxTranslatedNodes({
                 sourceEditor: sourceDocxRef.current,
                 outputEditor: outputDocxRef.current,
@@ -637,7 +687,7 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
               if (applied > 0 && outputDocxRef.current) {
                 const saved = await outputDocxRef.current.save();
                 if (saved?.byteLength) {
-                  await refreshOutputDocxFromBuffer(saved, outputFile?.name ?? sourceFile.name);
+                  await applyOutputDocxBuffer(saved, outputName, { remount: true });
                 }
               }
 
@@ -681,7 +731,10 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
           }
 
           if (!controller.signal.aborted) {
-            await persistWorkspaceQuietly();
+            // Word 已在注入阶段静默存盘；Excel 仍在此导出保存（仅表格路径会碰两侧）。
+            if (documentKind === "xlsx") {
+              await persistWorkspaceQuietly();
+            }
             showCompletionNotice(action);
           }
         } catch (bulkError) {
@@ -697,6 +750,7 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
       [
         apiBaseUrl,
         apiKey,
+        applyOutputDocxBuffer,
         bumpOutputEditorKey,
         designModePrompt,
         documentKind,
@@ -849,9 +903,10 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
 
       if (documentKind === "docx") {
         return (
-          <DocxEigenpalEditorLazy
+          <DocxEigenpalEditor
             key={variant === "output" ? `output-docx-${outputEditorKey}` : `source-docx-${file.name}-${file.lastModified}`}
             file={file}
+            reloadKey={variant === "output" ? outputEditorKey : undefined}
             className="h-full min-h-[480px]"
             onReady={(editor) => {
               if (variant === "source") {
@@ -896,7 +951,7 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
 
     return (
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        {isHydrating ? (
+        {isHydrating && !sourceFile ? (
           <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--color-background)] px-6">
             <p className="text-sm text-[var(--color-text-muted)]">正在恢复上次工作区…</p>
           </div>
@@ -992,6 +1047,11 @@ export const TripleColumnWorkspace = forwardRef<TripleColumnWorkspaceHandle, Tri
             className="scrollbar-thin relative min-h-0 flex-1 overflow-y-auto bg-[var(--color-background)] p-3"
           >
             {renderEditor("output")}
+            {isBulkProcessing && documentKind === "docx" && outputFile && (
+              <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-white/75 backdrop-blur-[1px]">
+                <p className="text-sm font-medium text-[var(--color-text-secondary)]">AI 处理中…</p>
+              </div>
+            )}
             {outputFile && !isBulkProcessing && (
               <FloatingAiMenu
                 containerRef={outputColumnRef}

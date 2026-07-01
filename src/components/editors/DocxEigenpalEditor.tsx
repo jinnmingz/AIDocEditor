@@ -12,6 +12,8 @@ import "./docx-eigenpal.css";
 type DocxEigenpalEditorProps = {
   file: File;
   className?: string;
+  /** 显式 remount 键；未传时按 file 元数据变化 remount */
+  reloadKey?: string | number;
   onReady?: (editor: DocxEditorRef) => void;
   onSelectionChange?: () => void;
   onError?: (message: string) => void;
@@ -22,6 +24,7 @@ type DocxEigenpalEditorProps = {
 export function DocxEigenpalEditor({
   file,
   className,
+  reloadKey,
   onReady,
   onSelectionChange,
   onError,
@@ -39,7 +42,10 @@ export function DocxEigenpalEditor({
   onErrorRef.current = onError;
 
   const documentName = useMemo(() => file.name.replace(/\.docx$/i, ""), [file.name]);
-  const editorKey = `${file.name}-${file.lastModified}-${file.size}`;
+  const editorKey =
+    reloadKey !== undefined
+      ? String(reloadKey)
+      : `${file.name}-${file.lastModified}-${file.size}`;
 
   const handleExport = async () => {
     try {

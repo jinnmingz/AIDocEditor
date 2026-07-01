@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "functions": {
+    "src/app/api/ai/**/*.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/parse/**/*.ts": {
+      "maxDuration": 30
+    },
+    "src/app/api/export/**/*.ts": {
+      "maxDuration": 30
+    }
+  }
+}

@@ -1,21 +1,27 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowRightIcon, BookOpenIcon, Loader2Icon, PlusIcon } from "lucide-react";
+import { ArrowRightIcon, BookOpenIcon, PlusIcon } from "lucide-react";
+import { TerminologyManager } from "@/components/terminology/TerminologyManager";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useDocumentWorkspaceStore } from "@/stores/useDocumentWorkspaceStore";
 import { useTerminologyStore } from "@/stores/useTerminologyStore";
 
 export function TerminologyPanel() {
-  const router = useRouter();
   const terms = useTerminologyStore((state) => state.terms);
   const addTerm = useTerminologyStore((state) => state.addTerm);
   const requestSnapshot = useDocumentWorkspaceStore((state) => state.requestSnapshot);
 
   const [source, setSource] = useState("");
   const [target, setTarget] = useState("");
-  const [navigating, setNavigating] = useState(false);
+  const [managerOpen, setManagerOpen] = useState(false);
 
   const handleAdd = () => {
     const result = addTerm(source, target);
@@ -24,14 +30,10 @@ export function TerminologyPanel() {
     setTarget("");
   };
 
-  const handleOpenManager = async () => {
-    setNavigating(true);
-    try {
-      await requestSnapshot({ syncMemory: true });
-      router.push("/terminology");
-    } finally {
-      setNavigating(false);
-    }
+  const handleOpenManager = () => {
+    setManagerOpen(true);
+    // 后台静默写入 IDB，不 remount 编辑器、不阻塞弹窗。
+    void requestSnapshot({ syncMemory: false, quiet: true });
   };
 
   return (
@@ -80,16 +82,21 @@ export function TerminologyPanel() {
         variant="outline"
         size="sm"
         className="w-full gap-1.5"
-        disabled={navigating}
-        onClick={() => void handleOpenManager()}
+        onClick={handleOpenManager}
       >
-        {navigating ? (
-          <Loader2Icon className="h-3.5 w-3.5 animate-spin" />
-        ) : (
-          <ArrowRightIcon className="h-3.5 w-3.5" />
-        )}
-        {navigating ? "保存工作区…" : "管理术语库"}
+        <ArrowRightIcon className="h-3.5 w-3.5" />
+        管理术语库
       </Button>
+
+      <Dialog open={managerOpen} onOpenChange={setManagerOpen}>
+        <DialogContent className="flex h-[min(90vh,820px)] max-w-5xl flex-col gap-0 overflow-hidden p-0">
+          <DialogHeader className="sr-only">
+            <DialogTitle>本地术语库</DialogTitle>
+            <DialogDescription>管理 AI 翻译时使用的术语对照</DialogDescription>
+          </DialogHeader>
+          <TerminologyManager variant="embedded" onClose={() => setManagerOpen(false)} />
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

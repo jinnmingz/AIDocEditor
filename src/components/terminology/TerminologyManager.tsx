@@ -31,7 +31,12 @@ type EditingState = {
   target: string;
 } | null;
 
-export function TerminologyManager() {
+type TerminologyManagerProps = {
+  variant?: "page" | "embedded";
+  onClose?: () => void;
+};
+
+export function TerminologyManager({ variant = "page", onClose }: TerminologyManagerProps) {
   const terms = useTerminologyStore((state) => state.terms);
   const addTerm = useTerminologyStore((state) => state.addTerm);
   const updateTerm = useTerminologyStore((state) => state.updateTerm);
@@ -120,16 +125,33 @@ export function TerminologyManager() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--color-background)]">
+    <div
+      className={cn(
+        "flex flex-col bg-[var(--color-background)]",
+        variant === "page" ? "min-h-screen" : "min-h-0 flex-1",
+      )}
+    >
       <header className="shrink-0 border-b border-[var(--color-border)] bg-white">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-5">
+        <div
+          className={cn(
+            "flex h-14 items-center justify-between gap-4 px-5",
+            variant === "page" ? "mx-auto max-w-5xl" : "",
+          )}
+        >
           <div className="flex min-w-0 items-center gap-3">
-            <Button type="button" variant="outline" size="sm" className="gap-1.5" asChild>
-              <Link href="/">
+            {variant === "page" ? (
+              <Button type="button" variant="outline" size="sm" className="gap-1.5" asChild>
+                <Link href="/">
+                  <ArrowLeftIcon className="h-3.5 w-3.5" />
+                  返回工作台
+                </Link>
+              </Button>
+            ) : (
+              <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={onClose}>
                 <ArrowLeftIcon className="h-3.5 w-3.5" />
                 返回工作台
-              </Link>
-            </Button>
+              </Button>
+            )}
             <div className="hidden h-5 w-px bg-[var(--color-border-subtle)] sm:block" />
             <div className="flex min-w-0 items-center gap-2">
               <BookOpenIcon className="h-4 w-4 shrink-0 text-[var(--color-accent)]" />
@@ -152,7 +174,12 @@ export function TerminologyManager() {
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-5 px-5 py-6">
+      <main
+        className={cn(
+          "flex w-full flex-1 flex-col gap-5 overflow-y-auto px-5 py-6",
+          variant === "page" ? "mx-auto max-w-5xl" : "",
+        )}
+      >
         <section className="rounded-xl border border-[var(--color-border)] bg-white p-4 shadow-sm">
           <h2 className="text-sm font-semibold text-[var(--color-text-primary)]">添加术语</h2>
           <p className="mt-1 text-xs text-[var(--color-text-muted)]">

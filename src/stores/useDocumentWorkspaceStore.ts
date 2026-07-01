@@ -46,6 +46,8 @@ export type DocumentWorkspaceStore = DocumentWorkspaceState & DocumentWorkspaceA
 
 export type SnapshotOptions = {
   syncMemory?: boolean;
+  /** 不显示「正在自动保存」提示（后台写入 IDB） */
+  quiet?: boolean;
 };
 
 const EMPTY_STATE: Omit<DocumentWorkspaceState, "isHydrating" | "snapshotHandler"> = {
@@ -72,15 +74,18 @@ export const useDocumentWorkspaceStore = create<DocumentWorkspaceStore>((set, ge
       sourceSheets: [],
     });
 
-    await get().persistSession({
-      version: 1,
-      documentKind,
-      fileName,
-      outputEditorKey: 0,
-      sourceBuffer: await sourceFile.arrayBuffer(),
-      outputBuffer: await outputFile.arrayBuffer(),
-      savedAt: Date.now(),
-    });
+    await get().persistSession(
+      {
+        version: 1,
+        documentKind,
+        fileName,
+        outputEditorKey: 0,
+        sourceBuffer: await sourceFile.arrayBuffer(),
+        outputBuffer: await outputFile.arrayBuffer(),
+        savedAt: Date.now(),
+      },
+      { syncMemory: false },
+    );
   },
 
   setOutputFile: (outputFile) => set({ outputFile }),
@@ -100,15 +105,18 @@ export const useDocumentWorkspaceStore = create<DocumentWorkspaceStore>((set, ge
     const { documentKind, fileName, outputEditorKey } = get();
     if (!documentKind || !fileName) return;
 
-    await get().persistSession({
-      version: 1,
-      documentKind,
-      fileName,
-      outputEditorKey,
-      sourceBuffer: await sourceFile.arrayBuffer(),
-      outputBuffer: await outputFile.arrayBuffer(),
-      savedAt: Date.now(),
-    });
+    await get().persistSession(
+      {
+        version: 1,
+        documentKind,
+        fileName,
+        outputEditorKey,
+        sourceBuffer: await sourceFile.arrayBuffer(),
+        outputBuffer: await outputFile.arrayBuffer(),
+        savedAt: Date.now(),
+      },
+      { syncMemory: false },
+    );
   },
 
   clearDocument: async () => {

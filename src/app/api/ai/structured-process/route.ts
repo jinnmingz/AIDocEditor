@@ -3,6 +3,7 @@ import { buildStructuredUserPrompt } from "@/lib/ai/structured-prompt";
 import { mockTranslateNodeMap, parseTranslatedNodeMap } from "@/lib/editor/text-node-map";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 async function requestChatJson(request: StructuredProcessRequest): Promise<string> {
   const apiKey = request.apiKey || process.env.OPENAI_API_KEY;

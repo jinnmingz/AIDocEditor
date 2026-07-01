@@ -1,5 +1,11 @@
 export const runtime = "nodejs";
 
+import {
+  requireApiKey,
+  resolveApiBaseUrl,
+  resolveModelName,
+} from "@/lib/ai/resolve-api-credentials";
+
 type VerifyPayload = {
   apiKey?: string;
   apiBaseUrl?: string;
@@ -9,17 +15,9 @@ type VerifyPayload = {
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as VerifyPayload;
-    const apiKey = body.apiKey || process.env.OPENAI_API_KEY;
-
-    if (!apiKey) {
-      return Response.json({ ok: false, error: "未配置 API Key" }, { status: 400 });
-    }
-
-    const baseUrl = (body.apiBaseUrl || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(
-      /\/$/,
-      "",
-    );
-    const model = body.modelName || process.env.OPENAI_MODEL || "gpt-4o";
+    const apiKey = requireApiKey(body.apiKey);
+    const baseUrl = resolveApiBaseUrl(body.apiBaseUrl);
+    const model = resolveModelName(body.modelName);
 
     const response = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
@@ -37,13 +35,31 @@ export async function POST(request: Request) {
 
     if (!response.ok) {
       const detail = await response.text();
+      let message = detail.trim();
+      try {
+        const parsed = JSON.parse(detail) as {
+          error?: { message?: string; code?: string | number };
+          message?: string;
+        };
+        message =
+          parsed.error?.message ??
+          parsed.message ??
+          (parsed.error?.code ? `错误码 ${parsed.error.code}` : message);
+      } catch {
+        // keep raw text
+      }
       return Response.json(
-        { ok: false, error: `API 验证失败: ${detail.slice(0, 300)}` },
+        { ok: false, error: message || `HTTP ${response.status}` },
         { status: 502 },
       );
     }
 
-    return Response.json({ ok: true, model, baseUrl });
+    const data = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const reply = data.choices?.[0]?.message?.content?.trim();
+
+    return Response.json({ ok: true, model, baseUrl, reply });
   } catch (error) {
     const message = error instanceof Error ? error.message : "API 验证失败";
     return Response.json({ ok: false, error: message }, { status: 500 });
